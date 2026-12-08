@@ -9,7 +9,7 @@ Estrutura da tela (de cima para baixo):
     3. Comando da esteira     ligar e desligar
     4. Histórico de alarmes   tabela
     5. Dados das amostras     tabela (expansível)
-    6. Assistente virtual     chat (somente interface)
+    6. Assistente virtual     chat com IA, baseado nos dados do banco
 
 Atualização: as seções 1 a 5 ficam em um fragmento que se reexecuta sozinho
 a cada N segundos (st.fragment com run_every). O chat fica fora do
@@ -27,9 +27,17 @@ import api_client
 import assistente
 import graficos
 from parametros import (
-    INTERVALO_PADRAO, JANELA_PADRAO, LIMITE_CRITICO, ORDEM_NIVEL,
-    ROTULO_EVENTO, ROTULO_NIVEL, VARIAVEIS,
+    INTERVALO_PADRAO, JANELA_PADRAO, LIMITE_ALERTA, LIMITE_CRITICO,
+    ORDEM_NIVEL, ROTULO_EVENTO, ROTULO_NIVEL, SUGESTOES, VARIAVEIS, paleta,
 )
+
+# Lê a chave da IA (GEMINI_API_KEY) do arquivo .env, se existir. Sem o pacote
+# python-dotenv a IHM continua funcionando; só o assistente fica sem chave.
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
 CONFIG_GRAFICO = {"displayModeBar": False}
 
@@ -42,10 +50,12 @@ st.set_page_config(
 # --- Estado da sessão ------------------------------------------------------
 # O Streamlit reexecuta o script inteiro a cada interação; o que precisa
 # sobreviver entre as execuções fica em st.session_state.
+
 ESTADO_INICIAL = {
     "ultima_leitura": None,      # último dicionário recebido de /ler_variaveis
     "erro_comunicacao": None,    # mensagem do último erro de comunicação
     "chat_historico": [],        # mensagens do assistente virtual
+    "ultimo_contexto": "",       # dados enviados ao modelo na última pergunta
 }
 for chave, valor in ESTADO_INICIAL.items():
     if chave not in st.session_state:
@@ -87,6 +97,57 @@ def atualizar_leitura():
     else:
         st.session_state.erro_comunicacao = None
         st.session_state.ultima_leitura = leitura
+
+
+# --- Apoio à apresentação --------------------------------------------------
+def tema_atual() -> str:
+    """Tema ativo no navegador ("light" ou "dark").
+
+    Os gráficos usam a paleta correspondente. Se o Streamlit ainda não
+    informou o tema, usa o claro; a próxima atualização corrige.
+    """
+    try:
+        tipo = st.context.theme.type
+    except Exception:
+        tipo = None
+    return tipo if tipo in ("light", "dark") else "light"
+
+
+def _numero_br(valor: float, casas: int = 0) -> str:
+    """Número no formato brasileiro: milhar com ponto, decimal com vírgula."""
+    texto = f"{valor:,.{casas}f}"
+    return texto.replace(",", "#").replace(".", ",").replace("#", ".")
+
+
+def formatar_valor(variavel: dict, valor) -> str:
+    """Texto do valor atual, com unidade, como aparece no cartão."""
+    if variavel["tipo"] == "bool":
+        return "Ligada" if valor else "Desligada"
+
+    unidade = f" {variavel['unidade']}" if variavel["unidade"] else ""
+    return _numero_br(valor, variavel.get("casas", 0)) + unidade
+
+
+def legenda_cartao(variavel: dict, leitura: dict) -> str:
+    """Uma linha de apoio no rodapé de cada cartão (todos os cartões têm uma)."""
+    chave = variavel["chave"]
+    total = leitura["producao_total"]
+
+    if chave == "esteira_ligada":
+        return "Comando na seção abaixo"
+    if chave == "velocidade":
+        return "Faixa de operação: 1,0 a 2,0 m/s"
+    if chave == "temperatura":
+        return f"Aviso acima de {LIMITE_ALERTA:.0f} °C; crítico acima de {LIMITE_CRITICO:.0f} °C"
+    if chave == "producao_total":
+        return "Aprovadas mais rejeitadas"
+
+    if total == 0:
+        return "Nenhuma peça contada ainda"
+    taxa = _numero_br(100 * leitura[chave] / total, 1)
+    if chave == "pecas_rejeitadas":
+        return f"Taxa de rejeição: {taxa}% do total"
+    return f"{taxa}% do total"
 
 
 # --- Seções da tela --------------------------------------------------------
@@ -131,7 +192,7 @@ def secao_alarmes_ativos():
                 st.markdown(texto)
 
 
-def secao_variaveis(df: pd.DataFrame):
+def secao_variaveis(df: pd.DataFrame, tema: str):
     st.subheader("Variáveis do processo")
 
     leitura = st.session_state.ultima_leitura
@@ -139,30 +200,31 @@ def secao_variaveis(df: pd.DataFrame):
         st.info("Aguardando a primeira leitura do web service.")
         return
 
+    cores = paleta(tema)
+
     # Duas linhas de três cartões: estado e movimento, depois produção
     colunas = [*st.columns(3), *st.columns(3)]
 
     for variavel, coluna in zip(VARIAVEIS, colunas):
         chave = variavel["chave"]
-        titulo = variavel["rotulo"]
 
+        # Estrutura igual em todos os cartões:
+        # rótulo e valor, barra do valor atual, histórico e legenda
         with coluna, st.container(border=True):
-            st.markdown(f"**{titulo}**")
+            st.metric(variavel["rotulo"], formatar_valor(variavel, leitura[chave]))
 
             st.plotly_chart(
-                graficos.grafico_atual(variavel, leitura),
+                graficos.grafico_atual(variavel, leitura, cores),
                 theme=None, config=CONFIG_GRAFICO, key=f"atual_{chave}")
 
             if df.empty:
                 st.caption("Sem histórico disponível.")
             else:
                 st.plotly_chart(
-                    graficos.grafico_historico(df, variavel),
+                    graficos.grafico_historico(df, variavel, cores),
                     theme=None, config=CONFIG_GRAFICO, key=f"historico_{chave}")
 
-            if chave == "pecas_rejeitadas" and leitura["producao_total"] > 0:
-                taxa = 100 * leitura["pecas_rejeitadas"] / leitura["producao_total"]
-                st.caption(f"Taxa de rejeição: {taxa:.1f}% do total")
+            st.caption(legenda_cartao(variavel, leitura))
 
 
 def reexecutar_para_mostrar_novo_estado():
@@ -268,7 +330,7 @@ def painel_supervisorio():
 
     secao_estado_comunicacao()
     secao_alarmes_ativos()
-    secao_variaveis(df)
+    secao_variaveis(df, tema_atual())
     secao_comando_esteira()
     secao_historico_alarmes()
     secao_dados_amostras(df)
@@ -279,26 +341,55 @@ st.title("Supervisão da linha de esteira")
 painel_supervisorio()
 
 
-# --- Assistente virtual (somente interface) --------------------------------
+# --- Assistente virtual ----------------------------------------------------
 st.header("Assistente virtual")
 st.caption(
-    "Interface em desenvolvimento: as perguntas ainda não são enviadas "
-    "a um modelo de IA."
+    "Responde com base nas amostras e nos alarmes gravados no banco de dados. "
+    "Perguntar não altera a planta."
 )
+
+# Atalhos: cada botão envia uma pergunta pronta
+pergunta_atalho = None
+for coluna, (rotulo, texto) in zip(st.columns(len(SUGESTOES)), SUGESTOES.items()):
+    if coluna.button(rotulo, key=f"atalho_{rotulo}", width="stretch"):
+        pergunta_atalho = texto
 
 for mensagem in st.session_state.chat_historico:
     with st.chat_message(mensagem["role"]):
-        st.markdown(mensagem["content"])
+        if mensagem.get("erro"):
+            st.error(mensagem["content"])
+        else:
+            st.markdown(mensagem["content"])
 
-pergunta = st.chat_input("Pergunte sobre os dados coletados ...")
+pergunta = st.chat_input("Pergunte sobre os dados coletados ...") or pergunta_atalho
 
 if pergunta:
+    historico_anterior = list(st.session_state.chat_historico)
+
     with st.chat_message("user"):
         st.markdown(pergunta)
     st.session_state.chat_historico.append({"role": "user", "content": pergunta})
 
-    resposta = assistente.responder(pergunta)
-
     with st.chat_message("assistant"):
-        st.markdown(resposta)
-    st.session_state.chat_historico.append({"role": "assistant", "content": resposta})
+        try:
+            with st.spinner("Analisando dados ..."):
+                resposta, contexto = assistente.responder(pergunta, historico_anterior)
+        except assistente.AssistenteIndisponivel as erro:
+            st.error(str(erro))
+            st.session_state.chat_historico.append(
+                {"role": "assistant", "content": str(erro), "erro": True})
+        else:
+            st.markdown(resposta)
+            st.session_state.chat_historico.append(
+                {"role": "assistant", "content": resposta})
+            st.session_state.ultimo_contexto = contexto
+
+# Fica depois do processamento da pergunta, para já aparecer após a 1ª resposta
+if st.session_state.chat_historico and st.button("Limpar conversa"):
+    st.session_state.chat_historico = []
+    st.session_state.ultimo_contexto = ""
+    st.rerun()
+
+if st.session_state.ultimo_contexto:
+    with st.expander("Dados enviados ao assistente na última pergunta"):
+        st.code(st.session_state.ultimo_contexto, language=None)

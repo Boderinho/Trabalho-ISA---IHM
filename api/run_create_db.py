@@ -1,8 +1,3 @@
-"""Cria o banco SQLite. Rodar uma vez, a partir da raiz do projeto:
-
-    python -m api.run_create_db
-"""
-
 import os
 import sqlite3
 

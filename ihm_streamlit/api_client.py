@@ -2,16 +2,9 @@
 
 É o único módulo da IHM que fala com a rede. A IHM não importa nada do
 simulador, do Modbus nem do banco: tudo passa pela API, como no ScadaBR.
-
-Padrão das funções (igual ao dos exemplos de requests da disciplina):
-cada uma devolve a dupla (dados, erro). Em caso de sucesso, erro é None.
-Em caso de falha, dados é None e erro traz uma mensagem legível. O erro
-pode vir da rede (API fora do ar) ou da própria API, que devolve
-{'Erro': '...'} quando não consegue falar com o servidor Modbus.
 """
 
 import os
-
 import pandas as pd
 import requests
 

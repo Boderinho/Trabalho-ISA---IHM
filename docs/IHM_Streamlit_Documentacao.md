@@ -79,12 +79,12 @@ Trabalho-ISA---IHM/
 
 | Arquivo | O que contém |
 |---|---|
-| `app.py` | Configuração da página, barra lateral, seções da tela, fragmento com atualização automática e chat. Tem 304 linhas |
+| `app.py` | Configuração da página, barra lateral, seções da tela, detecção do tema, formatação dos valores, fragmento com atualização automática e chat |
 | `api_client.py` | Uma função por endpoint. Todas devolvem `(dados, erro)`. Trata API fora do ar, timeout, resposta inválida e o `{'Erro': ...}` que a API devolve quando o Modbus falha |
-| `graficos.py` | `grafico_atual()` (barra com escala) e `grafico_historico()` (linha do tempo), mais as regras de cor |
-| `parametros.py` | Paleta, limites de temperatura, ordem e rótulos dos níveis de alarme e a lista das seis variáveis |
+| `graficos.py` | `grafico_atual()` (barra com escala) e `grafico_historico()` (linha do tempo), mais as regras de cor. Recebem a paleta do tema ativo |
+| `parametros.py` | Paletas dos temas claro e escuro, limites de temperatura, ordem e rótulos dos níveis de alarme e a lista das seis variáveis |
 | `assistente.py` | `responder(pergunta)`, que devolve uma resposta fixa. É o ponto onde a IA entra depois |
-| `config.toml` | Tema (fundo cinza, texto escuro) e desligamento do envio de estatísticas de uso |
+| `config.toml` | Tema (fundo cinza, texto escuro), desligamento do envio de estatísticas de uso e remoção do botão Deploy |
 
 ### 3.1 Estado da sessão (`st.session_state`)
 
@@ -102,15 +102,19 @@ O design foi planejado antes do código, seguindo a skill `frontend-design`, com
 
 ### 4.1 Paleta
 
-| Papel | Cor | Uso |
-|---|---|---|
-| Fundo da página | `#DADDE1` | Cinza claro neutro |
-| Cartões e gráficos | `#EEF0F2` | Fundo dos cartões e dos gráficos |
-| Texto | `#1F2933` | Cinza muito escuro |
-| Valor normal | `#3E4C59` | Cinza-ardósia: linhas, barras, botões |
-| Escala e grade | `#D3D8DE` e `#CBD2D9` | Fundo das barras e linhas de grade |
-| Aviso | `#E0A100` | Âmbar: só para condição anormal |
-| Crítico | `#C62828` | Vermelho: só para condição crítica |
+A IHM tem duas paletas, uma para o tema claro e outra para o escuro, e usa a do tema que está ativo no navegador (`tema_atual()` em `app.py`). Os fundos dos gráficos são transparentes e herdam a cor do cartão.
+
+O tema definido em `.streamlit/config.toml` (cinza claro) vale quando o arquivo é encontrado. Se não for, o Streamlit segue o tema do sistema, e os gráficos se adaptam do mesmo jeito.
+
+| Papel | Tema claro | Tema escuro | Uso |
+|---|---|---|---|
+| Fundo da página | `#DADDE1` | tema do Streamlit | Cinza neutro (definido no `config.toml`) |
+| Texto e rótulos | `#1F2933` | `#E6E9EC` | Texto e eixos |
+| Valor normal | `#3E4C59` | `#B7C3CF` | Barras e linhas |
+| Escala e grade | `#D3D8DE` e `#CBD2D9` | `#2E353C` e `#3B444C` | Fundo das barras e linhas de grade |
+| Aviso | `#E0A100` | `#E0A100` | Âmbar, só para condição anormal |
+| Crítico | `#C62828` | `#E05A5A` | Vermelho, só para condição crítica |
+| Faixas da escala | `#F3DEA6` e `#E8B0B0` | `#6A571A` e `#6B3333` | Tons suaves de aviso e crítico |
 
 Não há cor para "normal". Verde e azul não são usados como indicação de estado.
 
@@ -135,13 +139,15 @@ Não há cor para "normal". Verde e azul não são usados como indicação de es
 │ Intervalo (s)      │                                                       │
 │ Pontos no histórico│  Variáveis do processo                                │
 │ [Atualizar agora]  │  ┌──────────┐ ┌──────────┐ ┌──────────┐               │
-│ ────────────────   │  │ Estado   │ │Velocidade│ │Temperatura│              │
-│ Web service: URL   │  │ barra    │ │ barra    │ │ barra     │              │
-│                    │  │ histórico│ │ histórico│ │ histórico │              │
+│ ────────────────   │  │ Estado   │ │Velocidade│ │Temperat. │               │
+│ Web service: URL   │  │ Ligada   │ │ 1,37 m/s │ │ 95,0 °C  │  valor        │
+│                    │  │ [barra]  │ │ [barra]  │ │ [barra]  │  valor atual  │
+│                    │  │ [linha]  │ │ [linha]  │ │ [linha]  │  histórico    │
+│                    │  │ legenda  │ │ legenda  │ │ legenda  │               │
 │                    │  └──────────┘ └──────────┘ └──────────┘               │
 │                    │  ┌──────────┐ ┌──────────┐ ┌──────────┐               │
-│                    │  │ Produção │ │Aprovadas │ │Rejeitadas│               │
-│                    │  └──────────┘ └──────────┘ └──────────┘               │
+│                    │  │ Produção │ │Aprovadas │ │Rejeitadas│  (mesma       │
+│                    │  └──────────┘ └──────────┘ └──────────┘   estrutura)  │
 │                    │                                                       │
 │                    │  Comando da esteira   [Desligar esteira]              │
 │                    │  Histórico de alarmes (tabela)                        │
@@ -151,7 +157,7 @@ Não há cor para "normal". Verde e azul não são usados como indicação de es
 └────────────────────┴───────────────────────────────────────────────────────┘
 ```
 
-A ordem das seções vai do mais urgente para o mais detalhado. Cada variável ocupa sempre o mesmo lugar, com a mesma estrutura de cartão.
+A ordem das seções vai do mais urgente para o mais detalhado. Cada variável ocupa sempre o mesmo lugar, com a mesma estrutura de cartão: rótulo e valor em destaque, barra do valor atual, gráfico histórico e uma linha de legenda.
 
 ## 5. Princípios da ISA-101 aplicados
 
@@ -164,7 +170,7 @@ Esta é a interpretação adotada neste projeto. Confira se bate com o que o pro
 | Prioridade de alarmes | Três níveis (crítico, aviso, informativo), mostrados em ordem. O crítico fica no topo |
 | Alarme sem depender só da cor | Rótulo em texto e ícone em todos os alarmes |
 | Posição e formato consistentes | Seis cartões iguais, sempre na mesma ordem |
-| Valor numérico e indicador analógico | Cada cartão tem o número e uma barra com escala. Não há ponteiro nem mostrador circular |
+| Valor numérico e indicador analógico | Cada cartão tem o número em destaque e uma barra com escala. Não há ponteiro nem mostrador circular |
 | Contexto de tendência | Gráfico histórico com as linhas de 80 e 100 °C na temperatura |
 | Qualidade do dado | Se a API cair, a tela mantém o último valor e avisa que ele está desatualizado |
 | Comandos separados dos indicadores | Seção própria para o comando, com o estado atual ao lado do botão |
@@ -201,33 +207,49 @@ Os alarmes vêm de `/alarmes_ativos` e são ordenados por prioridade.
 
 Sem alarmes, aparece uma caixa neutra com "Nenhum alarme ativo", sem cor de "tudo certo".
 
-Com temperatura acima de 100 °C, três alarmes aparecem juntos (crítico, aviso e informativo). Isso é intencional: os níveis se acumulam e a ordem na tela resolve a prioridade.
+Com temperatura acima de 100 °C, três alarmes aparecem juntos (crítico, aviso e informativo). Isso é intencional: os níveis se acumulam e a ordem na tela resolve a prioridade. Depois do desligamento, o crítico permanece até a esteira religar (abaixo de 70 °C), o aviso de 80 °C some abaixo de 78 °C e o informativo some quando a esteira volta a funcionar.
 
 ### 6.3 Variáveis do processo
 
 Seis cartões em duas linhas de três: **Estado da esteira, Velocidade, Temperatura** na primeira; **Produção total, Peças aprovadas, Peças rejeitadas** na segunda.
 
-Cada cartão tem dois gráficos, como pede o enunciado:
+Todos os cartões têm a mesma estrutura, de cima para baixo:
 
-**Valor atual** (barra horizontal com escala e número):
+1. **Rótulo e valor atual em destaque**, com `st.metric`. O texto ajusta-se à largura da coluna e ao tema, e por isso não é cortado. Números no formato brasileiro (`1,37 m/s`, `1.234 peças`).
+2. **Barra do valor atual**: gráfico horizontal com escala, como pede o enunciado.
+3. **Histórico**: linha do tempo com as últimas amostras do banco.
+4. **Legenda** de uma linha, em todos os cartões, para que tenham a mesma altura.
+
+**Barra do valor atual:**
 
 | Variável | Escala | Observação |
 |---|---|---|
-| Estado da esteira | 0 a 1, com os rótulos "Desligada" e "Ligada" | O texto do estado aparece ao lado |
+| Estado da esteira | Bloco cheio quando ligada, vazio quando desligada | O texto do estado fica dentro do bloco |
 | Velocidade | 0 a 2 m/s | |
-| Temperatura | 25 a 110 °C | Faixas de 80 a 100 (âmbar claro) e 100 a 110 (vermelho claro). A barra muda de cor acima de 80 e de 100 |
+| Temperatura | 25 a 110 °C | Faixas de 80 a 100 (âmbar suave) e 100 a 110 (vermelho suave). A barra muda de cor acima de 80 e de 100 |
 | Produção total | Escala "redonda" que cresce (100, 250, 500 ... 65.535) | |
 | Peças aprovadas | 0 até o total | A barra cheia significa 100% das peças |
-| Peças rejeitadas | 0 até o total | Abaixo do gráfico aparece a taxa de rejeição |
+| Peças rejeitadas | 0 até o total | |
 
-**Histórico** (linha do tempo com as últimas amostras do banco):
+**Histórico:**
 
 | Variável | Eixo vertical |
 |---|---|
 | Estado da esteira | Degrau entre 0 e 1, com os rótulos "Desligada" e "Ligada" |
 | Velocidade | 0 a 2,1 m/s |
-| Temperatura | 20 a 115 °C, com linhas tracejadas em 80 (âmbar) e 100 °C (vermelho) |
+| Temperatura | 20 a 115 °C, com linhas tracejadas em 80 (âmbar) e 100 °C (vermelho), rotuladas à direita |
 | Contadores | A partir de zero, com escala automática |
+
+**Legenda de cada cartão:**
+
+| Cartão | Legenda |
+|---|---|
+| Estado da esteira | Comando na seção abaixo |
+| Velocidade | Faixa de operação: 1,0 a 2,0 m/s |
+| Temperatura | Aviso acima de 80 °C; crítico acima de 100 °C |
+| Produção total | Aprovadas mais rejeitadas |
+| Peças aprovadas | Percentual do total |
+| Peças rejeitadas | Taxa de rejeição: percentual do total |
 
 ### 6.4 Comando da esteira
 
@@ -324,6 +346,7 @@ streamlit run ihm_streamlit/app.py       (terminal 3)
 A IHM abre em `http://localhost:8501`.
 
 - A pasta `.streamlit/` precisa estar na raiz, porque o Streamlit procura o `config.toml` na pasta de onde o comando é executado.
+- A API **não recarrega mais sozinha** ao salvar arquivos (`reload=False`). Depois de mudar `api/regras.py` ou `api/main.py`, reinicie a API (Ctrl+C e rode de novo). Para desenvolver com recarga automática, use `uvicorn api.main:app --reload`: os reinícios agora são seguros, porque a memória das regras é recuperada do banco (seção 13, item 8).
 - Para apontar para outro endereço da API: `set API_URL=http://outro-host:8000` (no `cmd`) antes de rodar.
 - Para começar uma demonstração com o histórico limpo, apague `dados/planta.db`, rode `python -m api.run_create_db` de novo e reinicie o servidor Modbus.
 
@@ -343,23 +366,39 @@ Os testes usaram o `AppTest` do Streamlit, que executa o app sem navegador.
 | 6 | Temperatura acima de 100 °C | Alarme crítico exibido, e a legenda de proteção aparece |
 | 7 | API fora, com dados carregados | Faixa de erro e "Última leitura (desatualizada)" |
 | 8 | API fora, sem dados | Faixa de erro e "Aguardando a primeira leitura" |
-| 9 | Gráficos em casos limite | Totais zerados, contador em 65.535, temperatura crítica e histórico com 2 amostras, todos sem erro. Escalas e cores conferidas por código |
+| 9 | Gráficos em casos limite | Totais zerados, contador em 65.535, temperatura crítica e histórico com 2 amostras, nos dois temas (72 figuras), todos sem erro. Escalas e cores conferidas por código |
+| 10 | Repetição dos testes 1 a 8 após a reformulação dos cartões (seção 11.1) | Sem exceções. Valores no padrão brasileiro e legendas presentes nos seis cartões |
 
 **Dois erros encontrados e corrigidos nos testes:**
 
 1. `st.rerun(scope="fragment")` levanta erro quando chamado fora de uma reexecução de fragmento. Foi criada a função `reexecutar_para_mostrar_novo_estado()`, que tenta o rerun do fragmento e, se o Streamlit recusar, reexecuta a página inteira.
 2. Sem nenhum dado, a faixa de erro dizia "Os valores abaixo são da última leitura recebida", o que não fazia sentido. Agora esse trecho só aparece quando existe uma leitura anterior.
 
+### 11.1 Problemas vistos em tela e correções
+
+O primeiro teste no navegador (prints enviados pelo aluno) mostrou problemas que o teste sem navegador não detecta:
+
+| Problema visto | Causa | Correção |
+|---|---|---|
+| O número do indicador era cortado na lateral (`00 m/`, `6.9 °C`, `peça`) | O número era desenhado pelo Plotly dentro do gráfico, em tamanho fixo, e não cabia quando a coluna estreitava | O número passou para `st.metric`, fora do gráfico. A barra não tem mais texto |
+| Grande espaço vazio à esquerda da barra | A barra ocupava só 62% da largura para reservar lugar ao número | A barra usa a largura toda |
+| Rótulos do eixo de tempo cortados embaixo | Margem inferior pequena | Margem maior e `automargin` nos dois eixos |
+| O rótulo "100 °C" encostava no rótulo do eixo vertical | Rótulo posicionado à esquerda | Rótulos das linhas de 80 e 100 °C à direita |
+| Cartões com alturas diferentes | Só o cartão de rejeitadas tinha legenda | Todos os cartões têm uma legenda |
+| Gráficos claros sobre página escura | O tema do `config.toml` não foi aplicado e os gráficos tinham fundo claro fixo | Duas paletas, fundos transparentes e escolha pelo tema ativo |
+
+O tema escuro na tela indica que o `.streamlit/config.toml` não foi lido. O arquivo precisa estar na pasta de onde o comando `streamlit run` é executado, e o servidor precisa ser reiniciado depois de criar ou alterar o arquivo. Com a correção acima, a IHM funciona nos dois temas.
+
 ## 12. O que ainda precisa ser verificado no navegador
 
 Não consegui abrir um navegador no meu ambiente. **Nada do que está nesta lista foi visto em tela.**
 
-- [ ] **Aparência.** Proporções dos cartões, legibilidade dos números das barras, posição do texto do estado ("Ligada" e "Desligada") e das legendas 80 e 100 °C nos gráficos. Os gráficos foram montados em código e verificados por valores, mas não renderizados em imagem.
+- [ ] **Aparência depois da reformulação.** Os números nos cartões, as barras de valor atual, o texto do estado dentro do bloco, os rótulos dos eixos sem cortes e os rótulos de 80 e 100 °C. A versão anterior foi vista em tela; esta ainda não. Meu ambiente não tem navegador, e os gráficos foram verificados só por código.
+- [ ] **Tema.** Conferir se o `config.toml` está sendo lido (fundo cinza claro) e, se o tema for escuro, se as cores dos gráficos estão legíveis. Se a paleta errada aparecer, o Streamlit pode não ter informado o tema na primeira execução, e a atualização seguinte corrige.
 - [ ] **Atualização periódica.** Conferir se o painel atualiza no intervalo escolhido, e se mudar o intervalo ou desligar a atualização automática tem efeito imediato.
 - [ ] **Botão da esteira** no navegador: o estado deve atualizar logo após o clique.
 - [ ] **Cintilação.** Com 12 gráficos reenviados a cada 2 s, pode haver piscar ou lentidão. Se acontecer, aumente o intervalo para 3 ou 4 s, ou reduza os pontos do histórico.
 - [ ] **Expansor "Dados das amostras".** Verificar se ele continua aberto durante as atualizações. Se fechar sozinho, mova a tabela para fora do fragmento.
-- [ ] **Tema.** Conferir se as cores do tema (`config.toml`) foram aplicadas e se o contraste está bom no seu monitor.
 - [ ] **Chat fixo no rodapé.** A caixa de mensagem deve ficar presa na parte de baixo da janela.
 - [ ] **Python 3.14** na sua máquina (os testes foram em 3.12).
 
@@ -367,10 +406,12 @@ Não consegui abrir um navegador no meu ambiente. **Nada do que está nesta list
 
 1. **Limites duplicados.** Os valores 80 e 100 °C existem em `api/regras.py` e em `ihm_streamlit/parametros.py`. Se um mudar, o outro precisa mudar junto (há um comentário nos dois lugares).
 2. **Nível e mensagem dos alarmes** vêm da API. A IHM só traduz o rótulo do nível (`critico` vira "Crítico").
-3. **Alarme crítico curto.** Enquanto o `regras.py` não mantiver o crítico ativo até a esteira religar, ele aparece e some em poucos segundos, mesmo com a esteira ainda parada. É um ponto de `regras.py` já levantado antes, e a IHM funciona nos dois casos.
+3. **O alarme crítico dura até a esteira religar.** No `regras.py` a condição é `temperatura > LIMITE_CRITICO or self.desligada_temperatura`. Depois do desligamento por temperatura, o crítico continua na tela mesmo com a temperatura já abaixo de 100 °C (por exemplo, a 80 °C), e só some quando a esteira religa, abaixo de 70 °C (cerca de 2 minutos depois). Por isso a mensagem do alarme é "Proteção de temperatura atuou: esteira desligada até esfriar abaixo de 70 °C", e não "acima de 100 °C". Efeito colateral conhecido: se o servidor Modbus for reiniciado com a API no ar enquanto a memória da regra ainda indica desligamento por temperatura, a planta nova (30 °C, ligada) é desligada por uma leitura e religada na seguinte. Para evitar isso, separe as condições: `if temperatura > LIMITE_CRITICO and ligada:` para desligar e `if temperatura > LIMITE_CRITICO or self.desligada_temperatura:` para o alarme, depois do bloco de religar.
 4. **Valores duplicados entre abas.** Cada aba aberta chama `/ler_variaveis` (item 2.2).
 5. **Sem controle de acesso.** Qualquer pessoa com acesso à IHM pode ligar e desligar a esteira.
 6. **O histórico mistura execuções.** Reiniciar o servidor Modbus zera a planta mas não o banco. Para demonstrar, comece com o banco limpo.
+7. **Detecção do tema.** A paleta dos gráficos depende de `st.context.theme.type`. Se o Streamlit não informar o tema, a IHM usa o claro até a próxima atualização.
+8. **Reinício da API.** A memória das regras (alarmes ativos e "esteira desligada por temperatura") fica na memória do processo. Se a API reiniciasse com a esteira desligada pela proteção, ela esquecia o motivo e a esteira nunca mais religava. Isso foi visto em tela e reproduzido nos testes. Agora, na primeira leitura depois de um início, a API reconstrói essa memória a partir do banco: os alarmes cujo último evento é "ativo" e, se a esteira está parada, a temperatura da última amostra em que ela estava ligada (acima de 100 °C significa desligamento por temperatura). Um desligamento manual pelo operador continua sendo respeitado depois do reinício.
 
 ## 14. Diferenças em relação ao documento de auditoria
 

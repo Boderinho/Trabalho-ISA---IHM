@@ -1,4 +1,4 @@
-"""Cliente Modbus usado pelo web service (base: simulador/cliente_teste.py).
+"""Cliente Modbus usado pelo web service
 
 Os endpoints do FastAPI rodam em threads. O lock garante que uma leitura
 do bloco (que avança um passo da planta) não se misture com outra.

@@ -20,7 +20,7 @@ from pydantic import BaseModel
 import config
 from api.modbus_client import ClienteModbusTCP
 from api.planta_dao import PlantaDAO
-from api.regras import Regras, LIMITE_ALERTA, LIMITE_CRITICO, REJEICAO_MAX
+from api.regras import Regras, LIMITE_ALERTA, LIMITE_CRITICO, REJEICAO_MAX, LIMITE_RELIGAR
 
 app = FastAPI()
 
@@ -38,7 +38,8 @@ NIVEIS = {
 
 MENSAGENS = {
     'temperatura_elevada': f'Temperatura do motor acima de {LIMITE_ALERTA:.0f} °C',
-    'temperatura_critica': f'Temperatura acima de {LIMITE_CRITICO:.0f} °C: esteira desligada',
+    'temperatura_critica': (f'Proteção de temperatura atuou: esteira DESLIGADA' 
+                           f'até esfriar abaixo de {LIMITE_RELIGAR:.0f} °C'),
     'esteira_parada': 'Esteira parada',
     'rejeicao_alta': f'Taxa de rejeição acima de {REJEICAO_MAX:.0f}%',
 }
@@ -51,9 +52,30 @@ regras = Regras()
 # IHMs chegam em threads diferentes.
 trava = Lock()
 
+# A memória das regras (alarmes ativos e "esteira desligada por temperatura")
+# fica na memória do processo e se perde se a API reiniciar. Na primeira
+# leitura depois de um início, ela é reconstruída a partir do banco.
+estado_restaurado = False
+
 
 def agora() -> str:
     return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+
+def restaurar_estado_regras(dados: dict):
+    """Reconstrói a memória das regras a partir do banco.
+
+    Sem isso, uma API reiniciada com a esteira desligada por temperatura
+    esquece o motivo e nunca mais religa a esteira.
+
+    """
+    ativos = planta_dao.listar_alarmes_ativos_gravados()
+    regras.alarmes_ativos = {nome for nome in ativos if nome in NIVEIS}
+
+    if not dados['esteira_ligada']:
+        ultima = planta_dao.ultima_temperatura_com_esteira_ligada()
+        if ultima is not None and ultima > LIMITE_CRITICO:
+            regras.desligada_temperatura = True
 
 
 @app.get('/')
@@ -69,6 +91,11 @@ def ler_variaveis():
             return {
                 'Erro': f'Falha na leitura do servidor Modbus: {cliente_modbus.ultimo_erro()}'
             }
+
+        global estado_restaurado
+        if config.MODO == 'streamlit' and not estado_restaurado:
+            restaurar_estado_regras(dados)
+            estado_restaurado = True
 
         data_hora = agora()
         planta_dao.cadastrar_amostra(data_hora, dados)
@@ -148,5 +175,7 @@ def comandar_esteira(comando: ComandoEsteira):
 
 if __name__ == '__main__':
 
+    # reload=False: com reload=True, salvar qualquer .py do projeto reinicia a
+    # API. Para desenvolvimento, use: uvicorn api.main:app --reload
     uvicorn.run('api.main:app', port=config.API_PORTA, log_level='info',
-                reload=True)
+                reload=False)

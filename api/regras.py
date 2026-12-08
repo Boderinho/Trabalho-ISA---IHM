@@ -1,9 +1,8 @@
 LIMITE_ALERTA = 80.0
 LIMITE_CRITICO = 100.0
 LIMITE_RELIGAR = 70.0
-REJEICAO_MAX = 10.0      # %
+REJEICAO_MAX = 10.0     
 MIN_PECAS = 20
-
 
 class Regras:
 
@@ -27,15 +26,21 @@ class Regras:
         if temperatura > limite:
             ativos.add('temperatura_elevada') 
 
-        if temperatura > LIMITE_CRITICO or self.desligada_temperatura:
-            ativos.add('temperatura_critica')
-            if ligada:
-                comando = False
-                self.desligada_temperatura = True
+        # Esteira em funcionamento com temperatura normal: a memória de
+        # "desligada por temperatura" não vale mais (por exemplo, planta reiniciada)
+        if ligada and temperatura <= LIMITE_CRITICO:
+            self.desligada_temperatura = False
+
+        if temperatura > LIMITE_CRITICO and ligada:
+            comando = False
+            self.desligada_temperatura = True
 
         if self.desligada_temperatura and not ligada and temperatura < LIMITE_RELIGAR:
             comando = True
             self.desligada_temperatura = False
+
+        if temperatura > LIMITE_CRITICO or self.desligada_temperatura:
+            ativos.add('temperatura_critica')
 
         if not ligada:
             ativos.add('esteira_parada')

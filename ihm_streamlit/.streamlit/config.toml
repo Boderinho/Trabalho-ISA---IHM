@@ -1,6 +1,6 @@
 # Configuração do Streamlit. Este arquivo precisa ficar na pasta de onde o
 # comando `streamlit run` é executado (a raiz do projeto).
-
+ 
 [theme]
 # Tema neutro, conforme a ISA-101: fundo cinza claro, texto escuro,
 # sem cor de destaque. Cores vivas ficam reservadas para alarmes.
@@ -12,10 +12,15 @@ textColor = "#1F2933"
 font = "sans serif"
 baseRadius = "small"
 borderColor = "#B8BEC6"
-
+ 
 [browser]
 # Evita o envio de estatísticas de uso e o pedido de e-mail na primeira execução.
 gatherUsageStats = false
-
+ 
 [server]
 showEmailPrompt = false
+ 
+[client]
+# Esconde o botão "Deploy" e deixa só o menu essencial.
+toolbarMode = "minimal"
+ 

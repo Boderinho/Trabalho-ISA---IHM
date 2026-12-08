@@ -62,3 +62,27 @@ class PlantaDAO:
         lista_alarmes = cursor.fetchall()
         connection.close()
         return lista_alarmes
+
+    def ultima_temperatura_com_esteira_ligada(self):
+        connection = sqlite3.connect(self.caminho_db)
+        cursor = connection.cursor()
+        cursor.execute(
+            """SELECT temperatura FROM amostra
+               WHERE esteira_ligada = 1 ORDER BY id DESC LIMIT 1"""
+        )
+        linha = cursor.fetchone()
+        connection.close()
+        return linha[0] if linha else None
+
+    def listar_alarmes_ativos_gravados(self):
+        """Nomes dos alarmes cujo último evento gravado é 'ativo'."""
+        connection = sqlite3.connect(self.caminho_db)
+        cursor = connection.cursor()
+        cursor.execute(
+            """SELECT alarme FROM alarme
+               WHERE evento = 'ativo'
+                 AND id IN (SELECT MAX(id) FROM alarme GROUP BY alarme)"""
+        )
+        nomes = [linha[0] for linha in cursor.fetchall()]
+        connection.close()
+        return nomes

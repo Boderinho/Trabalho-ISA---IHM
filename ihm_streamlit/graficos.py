@@ -2,37 +2,46 @@
 
 Dois tipos de gráfico por variável, como pede o enunciado:
 
-- grafico_atual():     valor atual, em barra horizontal (bullet) com a escala
-                       da variável. É um indicador analógico, sem ponteiro.
+- grafico_atual():     valor atual em uma barra horizontal com a escala da
+                       variável (o número em si aparece acima, em st.metric).
 - grafico_historico(): linha do tempo com as últimas amostras do banco.
 
-Regra de cor (ISA-101): linhas e barras em cinza-ardósia quando o valor é
+Regra de cor (ISA-101): barras e linhas em cinza-ardósia quando o valor é
 normal. Âmbar e vermelho aparecem só para temperatura acima de 80 e 100 °C.
+
+Todas as funções recebem a paleta do tema ativo (parametros.paleta). Os
+fundos são transparentes, então os gráficos herdam a cor do cartão.
+
+Cuidados de layout (corrigidos após os primeiros testes em tela):
+- Nenhum texto é desenhado dentro do gráfico além dos rótulos dos eixos
+  e do texto do estado. Os números ficam fora, em st.metric, que se ajusta
+  à largura da coluna.
+- Os eixos usam automargin para os rótulos não serem cortados.
+- Os rótulos das linhas de 80 e 100 °C ficam à direita, longe dos rótulos
+  do eixo vertical.
 """
 
 import plotly.graph_objects as go
 
-from parametros import (
-    COR_AVISO, COR_AVISO_CLARO, COR_CRITICO, COR_CRITICO_CLARO,
-    COR_ESCALA, COR_FUNDO_GRAFICO, COR_GRADE, COR_LINHA, COR_TEXTO,
-    LIMITE_ALERTA, LIMITE_CRITICO, TETO_CONTADOR,
-)
+from parametros import LIMITE_ALERTA, LIMITE_CRITICO, TETO_CONTADOR
 
 FONTE = "Arial, Helvetica, sans-serif"
-ALTURA_ATUAL = 100
+ALTURA_BARRA = 72
+ALTURA_BARRA_ESTADO = 44
 ALTURA_HISTORICO = 210
 
 # Escalas "redondas" para o contador de produção total
 _TETOS = [100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, TETO_CONTADOR]
 
 
-def _base(fig: go.Figure, altura: int) -> go.Figure:
+def _base(fig: go.Figure, altura: int, p: dict, margem: dict) -> go.Figure:
     fig.update_layout(
         height=altura,
-        margin=dict(l=10, r=15, t=10, b=10),
-        paper_bgcolor=COR_FUNDO_GRAFICO,
-        plot_bgcolor=COR_FUNDO_GRAFICO,
-        font=dict(family=FONTE, color=COR_TEXTO, size=12),
+        margin=margem,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family=FONTE, color=p["texto"], size=12),
+        separators=",.",          # decimal com vírgula, milhar com ponto
     )
     return fig
 
@@ -44,110 +53,117 @@ def _teto_contador(valor: int) -> int:
     return TETO_CONTADOR
 
 
-def _cor_barra_temperatura(valor: float) -> str:
-    if valor > LIMITE_CRITICO:
-        return COR_CRITICO
-    if valor > LIMITE_ALERTA:
-        return COR_AVISO
-    return COR_LINHA
+def _cor_barra(chave: str, valor: float, p: dict) -> str:
+    if chave == "temperatura":
+        if valor > LIMITE_CRITICO:
+            return p["critico"]
+        if valor > LIMITE_ALERTA:
+            return p["aviso"]
+    return p["linha"]
 
 
-def _faixa_atual(variavel: dict, leitura: dict):
-    """Escala (mínimo, máximo) e faixas coloridas do gráfico de valor atual."""
+def _escala(variavel: dict, leitura: dict, p: dict):
+    """Escala (mínimo, máximo) e faixas de fundo da barra de valor atual."""
     chave = variavel["chave"]
-    valor_total = leitura["producao_total"]
+    total = leitura["producao_total"]
 
     if chave == "temperatura":
         minimo, maximo = variavel["minimo"], variavel["maximo"]
         faixas = [
-            {"range": [minimo, LIMITE_ALERTA], "color": COR_ESCALA},
-            {"range": [LIMITE_ALERTA, LIMITE_CRITICO], "color": COR_AVISO_CLARO},
-            {"range": [LIMITE_CRITICO, maximo], "color": COR_CRITICO_CLARO},
+            (minimo, LIMITE_ALERTA, p["escala"]),
+            (LIMITE_ALERTA, LIMITE_CRITICO, p["aviso_claro"]),
+            (LIMITE_CRITICO, maximo, p["critico_claro"]),
         ]
         return minimo, maximo, faixas
 
     if chave == "producao_total":
-        maximo = _teto_contador(valor_total)
+        maximo = _teto_contador(total)
     elif chave in ("pecas_aprovadas", "pecas_rejeitadas"):
-        # Mostra a fatia do total: a barra cheia significa 100% das peças
-        maximo = max(valor_total, 1)
+        # Fatia do total: a barra cheia significa 100% das peças
+        maximo = max(total, 1)
     else:
         maximo = variavel.get("maximo", 1)
 
     minimo = variavel.get("minimo", 0)
-    return minimo, maximo, [{"range": [minimo, maximo], "color": COR_ESCALA}]
+    return minimo, maximo, [(minimo, maximo, p["escala"])]
 
 
-def grafico_atual(variavel: dict, leitura: dict) -> go.Figure:
+def _formato_tick(variavel: dict) -> str:
+    if variavel["tipo"] == "int":
+        return ",d"
+    return ".1f" if variavel.get("casas", 0) >= 2 else ".0f"
+
+
+def grafico_atual(variavel: dict, leitura: dict, p: dict) -> go.Figure:
     """Valor atual da variável em barra horizontal com escala."""
     chave = variavel["chave"]
     valor = leitura[chave]
+    fig = go.Figure()
 
+    # Estado (BOOL): bloco cheio quando ligada, vazio quando desligada
     if variavel["tipo"] == "bool":
         ligada = bool(valor)
-        fig = go.Figure(go.Indicator(
-            mode="gauge",
-            value=1 if ligada else 0,
-            domain={"x": [0.38, 1], "y": [0.2, 1]},
-            gauge={
-                "shape": "bullet",
-                "axis": {"range": [0, 1], "tickvals": [0, 1],
-                         "ticktext": ["Desligada", "Ligada"]},
-                "bar": {"color": COR_LINHA, "thickness": 0.6},
-                "bgcolor": COR_ESCALA,
-                "borderwidth": 0,
-            },
-        ))
+        fig.add_shape(type="rect", x0=0, x1=1, y0=0, y1=1, line_width=0,
+                      fillcolor=p["linha"] if ligada else p["escala"])
         fig.add_annotation(
-            x=0.0, y=0.6, xref="paper", yref="paper", xanchor="left",
+            x=0.5, y=0.5, showarrow=False,
             text="Ligada" if ligada else "Desligada",
-            showarrow=False, font=dict(size=26, family=FONTE, color=COR_TEXTO),
-        )
-        return _base(fig, ALTURA_ATUAL)
+            font=dict(size=14, family=FONTE,
+                      color=p["sobre_barra"] if ligada else p["texto"]))
+        fig.update_xaxes(range=[0, 1], visible=False, fixedrange=True)
+        fig.update_yaxes(range=[0, 1], visible=False, fixedrange=True)
+        return _base(fig, ALTURA_BARRA_ESTADO, p, dict(l=10, r=15, t=5, b=5))
 
-    minimo, maximo, faixas = _faixa_atual(variavel, leitura)
-    unidade = f" {variavel['unidade']}" if variavel["unidade"] else ""
-    casas = variavel.get("casas", 0)
+    # Valores numéricos: faixas de fundo e barra do valor
+    minimo, maximo, faixas = _escala(variavel, leitura, p)
 
-    cor_barra = COR_LINHA
-    if chave == "temperatura":
-        cor_barra = _cor_barra_temperatura(valor)
+    for inicio, fim, cor in faixas:
+        fig.add_shape(type="rect", x0=inicio, x1=fim, y0=0, y1=1,
+                      fillcolor=cor, line_width=0, layer="below")
 
-    fig = go.Figure(go.Indicator(
-        mode="number+gauge",
-        value=valor,
-        number={"suffix": unidade, "valueformat": f",.{casas}f",
-                "font": {"size": 26, "family": FONTE, "color": COR_TEXTO}},
-        domain={"x": [0.38, 1], "y": [0.2, 1]},
-        gauge={
-            "shape": "bullet",
-            "axis": {"range": [minimo, maximo]},
-            "bar": {"color": cor_barra, "thickness": 0.6},
-            "steps": faixas,
-            "bgcolor": COR_ESCALA,
-            "borderwidth": 0,
-        },
-    ))
-    return _base(fig, ALTURA_ATUAL)
+    valor_na_escala = min(max(valor, minimo), maximo)
+    fig.add_shape(type="rect", x0=minimo, x1=valor_na_escala, y0=0.2, y1=0.8,
+                  fillcolor=_cor_barra(chave, valor, p), line_width=0)
+
+    # Ponto invisível: garante que os eixos sejam desenhados com a escala certa
+    fig.add_trace(go.Scatter(x=[minimo, maximo], y=[0, 0], mode="markers",
+                             marker=dict(opacity=0), hoverinfo="skip"))
+
+    fig.update_xaxes(
+        range=[minimo, maximo], showgrid=False, zeroline=False, fixedrange=True,
+        ticks="outside", ticklen=3, tickcolor=p["grade"], nticks=5,
+        tickformat=_formato_tick(variavel), automargin=True,
+        tickfont=dict(size=11, color=p["texto"]))
+    fig.update_yaxes(range=[0, 1], visible=False, fixedrange=True)
+    fig.update_layout(showlegend=False)
+
+    return _base(fig, ALTURA_BARRA, p, dict(l=10, r=22, t=5, b=25))
 
 
-def grafico_historico(df, variavel: dict) -> go.Figure:
+def grafico_historico(df, variavel: dict, p: dict) -> go.Figure:
     """Linha do tempo da variável com as últimas amostras."""
     chave = variavel["chave"]
+    unidade = f" {variavel['unidade']}" if variavel["unidade"] else ""
     eh_bool = variavel["tipo"] == "bool"
 
-    y = df[chave].astype(int) if eh_bool else df[chave]
+    if eh_bool:
+        y = df[chave].astype(int)
+        textos = ["Ligada" if v else "Desligada" for v in y]
+        hover = "%{text}<extra></extra>"
+    else:
+        y = df[chave]
+        textos = None
+        formato = ",d" if variavel["tipo"] == "int" else f".{variavel.get('casas', 1)}f"
+        hover = f"%{{y:{formato}}}{unidade}<extra></extra>"
 
     fig = go.Figure(go.Scatter(
-        x=df["data_hora"],
-        y=y,
-        mode="lines",
-        line=dict(color=COR_LINHA, width=2, shape="hv" if eh_bool else "linear"),
-        name=variavel["rotulo"],
-        hovertemplate="%{x|%H:%M:%S}<br>%{y}<extra></extra>",
+        x=df["data_hora"], y=y, text=textos, mode="lines",
+        line=dict(color=p["linha"], width=2, shape="hv" if eh_bool else "linear"),
+        hovertemplate=hover,
     ))
 
-    eixo_y = dict(gridcolor=COR_GRADE, zeroline=False, automargin=True)
+    eixo_y = dict(gridcolor=p["grade"], zeroline=False, automargin=True,
+                  tickfont=dict(size=11, color=p["texto"]))
 
     if eh_bool:
         eixo_y.update(range=[-0.15, 1.15], tickvals=[0, 1],
@@ -156,19 +172,20 @@ def grafico_historico(df, variavel: dict) -> go.Figure:
         eixo_y.update(range=[0, 2.1])
     elif chave == "temperatura":
         eixo_y.update(range=[20, 115])
-        fig.add_hline(y=LIMITE_ALERTA, line_dash="dash", line_color=COR_AVISO,
-                      line_width=1.5, annotation_text="80 °C",
-                      annotation_position="top left",
-                      annotation_font=dict(size=11, color=COR_TEXTO))
-        fig.add_hline(y=LIMITE_CRITICO, line_dash="dash", line_color=COR_CRITICO,
-                      line_width=1.5, annotation_text="100 °C",
-                      annotation_position="top left",
-                      annotation_font=dict(size=11, color=COR_TEXTO))
+        for limite, cor, texto in ((LIMITE_ALERTA, p["aviso"], "80 °C"),
+                                   (LIMITE_CRITICO, p["critico"], "100 °C")):
+            fig.add_hline(
+                y=limite, line_dash="dash", line_color=cor, line_width=1.5,
+                annotation_text=texto, annotation_position="top right",
+                annotation_font=dict(size=11, color=p["texto"]))
     else:
         eixo_y.update(rangemode="tozero")
 
-    fig.update_xaxes(tickformat="%H:%M:%S", gridcolor=COR_GRADE, nticks=5)
+    fig.update_xaxes(
+        tickformat="%H:%M:%S", hoverformat="%H:%M:%S", nticks=4,
+        gridcolor=p["grade"], automargin=True,
+        tickfont=dict(size=11, color=p["texto"]))
     fig.update_yaxes(**eixo_y)
     fig.update_layout(hovermode="x unified", showlegend=False)
 
-    return _base(fig, ALTURA_HISTORICO)
+    return _base(fig, ALTURA_HISTORICO, p, dict(l=10, r=15, t=10, b=30))

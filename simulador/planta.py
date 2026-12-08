@@ -4,9 +4,6 @@ Cada chamada de tick() avança um passo de ~2 s de processo.
 O servidor Modbus chama tick() a cada leitura, então a planta
 só muda quando alguém consulta.
 
-Este arquivo contempla apenas a geração de dados para a 
-simulação do contexto. A regras de automação ficam no webservice (IHM streamlit)
-e no scadaBR.
 """
 
 import random
