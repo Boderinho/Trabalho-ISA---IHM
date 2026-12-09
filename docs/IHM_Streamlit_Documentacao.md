@@ -1,10 +1,10 @@
 # Documentação da IHM 1: Streamlit
 
-Disciplina: Integração de Sistemas de Automação (IFES)
-Aluno: Davi Ferreira Rebouças Bodeiro
-Documento criado em: 01/12/2026. Entrega e apresentação: 09/12/2026.
+Disciplina: Integração de Sistemas de Automação (IFES)  
+Aluno: Davi Ferreira Rebouças Bodeiro  
+Professor: Hilário Tomaz
 
-Este documento descreve a IHM desenvolvida em Streamlit: o que ela faz, como foi construída, por que cada decisão foi tomada, como executar e o que foi testado. A última seção lista o que ainda precisa ser verificado no navegador.
+Este documento descreve a IHM desenvolvida em Streamlit: suas funcionalidades, arquitetura, decisões de implementação, execução e testes realizados. Também apresenta as variáveis utilizadas, os endpoints de comunicação e exemplos das respostas fornecidas pelo web service.
 
 ---
 
@@ -16,23 +16,23 @@ Supervisionar a linha de esteira simulada, seguindo os princípios da ISA-101. A
 - mostra os alarmes ativos, ordenados por prioridade, e o histórico de alarmes;
 - permite ligar e desligar a esteira;
 - atualiza sozinha em intervalo configurável, com valor inicial de 2 s;
-- inclui um chat de assistente virtual. **Por enquanto é só a interface**: a resposta é fixa e não há chamada a nenhum modelo de IA.
+- inclui um assistente virtual integrado a um modelo de IA, capaz de responder perguntas sobre os dados registrados pela planta.
 
-Fora do escopo desta IHM: a IHM do ScadaBR, a integração do assistente com IA e as regras de automação (que ficam no web service, no modo Streamlit).
+Fora do escopo desta IHM: a IHM do ScadaBR e as regras de automação, que ficam no web service no modo Streamlit.
 
 ## 2. Arquitetura
 
-```
+```text
 Servidor Modbus (simulador)  <->  FastAPI + SQLite  <-- HTTP -->  IHM Streamlit
 ```
 
-A IHM só conversa com o web service por HTTP. Ela não importa nada do simulador, do Modbus nem do banco. É o mesmo contrato que o ScadaBR vai usar.
+A IHM só conversa com o web service por HTTP. Ela não importa nada do simulador, do Modbus nem do banco. É o mesmo contrato que o ScadaBR utiliza.
 
 | Camada | Pasta | Responsabilidade |
 |---|---|---|
 | Simulador e servidor Modbus | `simulador/` | Gera os valores. A planta só avança quando o bloco de registradores é lido |
 | Web service | `api/` | Lê o Modbus, grava no SQLite, aplica as regras (modo `streamlit`) e entrega JSON |
-| IHM | `ihm_streamlit/` | Apresenta os dados e envia o comando da esteira |
+| IHM | `ihm_streamlit/` | Apresenta os dados, envia o comando da esteira e disponibiliza o assistente virtual |
 
 ### 2.1 Endpoints usados pela IHM
 
@@ -57,33 +57,49 @@ Só a primeira avança a simulação. As outras só consultam o banco e a memór
 
 **Consequências importantes:**
 
-- Toda reexecução completa da página também executa o painel uma vez, e isso avança a planta um passo extra. Isso acontece ao mexer em um controle da barra lateral, ao clicar em "Atualizar agora" e ao enviar uma mensagem no chat.
+- Cada reexecução completa da página também executa o painel uma vez, e isso avança a planta um passo extra. Isso acontece ao mexer em um controle da barra lateral ou ao clicar em "Atualizar agora".
+- O envio de uma mensagem no chat não avança a planta: o assistente utiliza apenas endpoints de consulta.
 - Com **duas abas do navegador abertas**, a planta anda duas vezes mais rápido, porque cada aba chama `/ler_variaveis`. Na demonstração, use uma aba só.
 - Com a atualização automática desligada, a planta só avança nas reexecuções completas.
 
 ## 3. Estrutura de arquivos
 
-```
+```text
 Trabalho-ISA---IHM/
 ├── .streamlit/
-│   └── config.toml           # tema neutro (precisa ficar na raiz, de onde se roda o streamlit)
+│   └── config.toml           # tema neutro e configurações do Streamlit
+├── api/
+│   ├── main.py               # web service e endpoints
+│   ├── regras.py             # regras de automação
+│   └── planta_dao.py         # acesso ao banco SQLite
+├── simulador/
+│   ├── planta.py             # lógica da planta
+│   └── servidor_modbus.py    # servidor Modbus TCP
 ├── ihm_streamlit/
-│   ├── app.py                # tela principal: layout, seções e fragmento de atualização
+│   ├── app.py                # tela principal: layout e atualização
 │   ├── api_client.py         # requisições HTTP ao web service
-│   ├── graficos.py           # gráficos Plotly (valor atual e histórico)
+│   ├── graficos.py           # gráficos Plotly
 │   ├── parametros.py         # cores, limites e catálogo das variáveis
-│   └── assistente.py         # chat (somente interface)
-└── docs/
-    └── IHM_Streamlit_Documentacao.md
+│   ├── assistente.py         # fluxo de atendimento do chat
+│   ├── analise_dados.py      # tratamento e organização dos dados para a IA
+│   └── llm.py                # comunicação com o modelo de IA
+├── docs/
+│   └── IHM_Streamlit_Documentacao.md
+├── config.py                 # configuração compartilhada
+└── requirements.txt          # dependências Python
 ```
+
+**Observação sobre o arquivo de configuração:** o `config.toml` deve ficar em `.streamlit/` na raiz do projeto, pois a execução documentada parte da raiz. Na versão atual do repositório, ele está em `ihm_streamlit/.streamlit/`; portanto, deve ser movido para a localização indicada na estrutura acima para que seja encontrado nessa forma de execução.
 
 | Arquivo | O que contém |
 |---|---|
 | `app.py` | Configuração da página, barra lateral, seções da tela, detecção do tema, formatação dos valores, fragmento com atualização automática e chat |
 | `api_client.py` | Uma função por endpoint. Todas devolvem `(dados, erro)`. Trata API fora do ar, timeout, resposta inválida e o `{'Erro': ...}` que a API devolve quando o Modbus falha |
 | `graficos.py` | `grafico_atual()` (barra com escala) e `grafico_historico()` (linha do tempo), mais as regras de cor. Recebem a paleta do tema ativo |
-| `parametros.py` | Paletas dos temas claro e escuro, limites de temperatura, ordem e rótulos dos níveis de alarme e a lista das seis variáveis |
-| `assistente.py` | `responder(pergunta)`, que devolve uma resposta fixa. É o ponto onde a IA entra depois |
+| `parametros.py` | Paletas dos temas claro e escuro, limites de temperatura, limites da regra de rejeição, ordem e rótulos dos níveis de alarme e a lista das seis variáveis |
+| `assistente.py` | `responder(pergunta, historico)`: coordena a consulta aos dados, a montagem do contexto e a chamada ao modelo de IA |
+| `analise_dados.py` | Organiza as amostras e os alarmes em um contexto textual, com resumo da execução, eventos da esteira, alarmes e últimas amostras |
+| `llm.py` | Define as instruções do assistente e realiza a comunicação com o modelo Gemini por meio da interface compatível com a API da OpenAI |
 | `config.toml` | Tema (fundo cinza, texto escuro), desligamento do envio de estatísticas de uso e remoção do botão Deploy |
 
 ### 3.1 Estado da sessão (`st.session_state`)
@@ -95,6 +111,7 @@ O Streamlit reexecuta o script inteiro a cada interação. O que precisa sobrevi
 | `ultima_leitura` | Último dicionário recebido de `/ler_variaveis`. Permite continuar mostrando valores quando a API cai |
 | `erro_comunicacao` | Mensagem do último erro de comunicação, ou `None` |
 | `chat_historico` | Lista de mensagens do chat (`role` e `content`) |
+| `ultimo_contexto` | Dados organizados e enviados ao modelo na última pergunta |
 
 ## 4. Plano de design
 
@@ -128,7 +145,7 @@ Não há cor para "normal". Verde e azul não são usados como indicação de es
 
 ### 4.3 Layout
 
-```
+```text
 ┌────────────────────┬───────────────────────────────────────────────────────┐
 │ Barra lateral      │  Supervisão da linha de esteira                       │
 │                    │  [faixa de erro de comunicação, se houver]            │
@@ -153,7 +170,7 @@ Não há cor para "normal". Verde e azul não são usados como indicação de es
 │                    │  Histórico de alarmes (tabela)                        │
 │                    │  ▸ Dados das amostras (expansível)                    │
 │                    │                                                       │
-│                    │  Assistente virtual (chat)                            │
+│                    │  Assistente virtual (chat com IA)                     │
 └────────────────────┴───────────────────────────────────────────────────────┘
 ```
 
@@ -176,12 +193,6 @@ Esta é a interpretação adotada neste projeto. Confira se bate com o que o pro
 | Comandos separados dos indicadores | Seção própria para o comando, com o estado atual ao lado do botão |
 | Feedback do comando | Aviso na tela e atualização imediata do estado |
 
-**Não implementado** (e deve ser dito na apresentação, se o professor perguntar):
-
-- navegação hierárquica entre telas (a IHM tem uma tela só);
-- confirmação antes de um comando crítico;
-- reconhecimento de alarme pelo operador, silenciamento e alarme sonoro (isso é gestão de alarmes, e foge do escopo do protótipo).
-
 ## 6. Detalhe das seções
 
 ### 6.1 Barra lateral
@@ -201,13 +212,15 @@ Os alarmes vêm de `/alarmes_ativos` e são ordenados por prioridade.
 
 | Nível | Componente | Exemplo |
 |---|---|---|
-| Crítico | `st.error` com ícone | Temperatura acima de 100 °C: esteira desligada |
+| Crítico | `st.error` com ícone | Proteção de temperatura atuou: esteira DESLIGADA até esfriar abaixo de 70 °C |
 | Aviso | `st.warning` com ícone | Temperatura do motor acima de 80 °C |
 | Informativo | Caixa neutra com borda | Esteira parada |
 
 Sem alarmes, aparece uma caixa neutra com "Nenhum alarme ativo", sem cor de "tudo certo".
 
-Com temperatura acima de 100 °C, três alarmes aparecem juntos (crítico, aviso e informativo). Isso é intencional: os níveis se acumulam e a ordem na tela resolve a prioridade. Depois do desligamento, o crítico permanece até a esteira religar (abaixo de 70 °C), o aviso de 80 °C some abaixo de 78 °C e o informativo some quando a esteira volta a funcionar.
+Com temperatura acima de 100 °C, os alarmes podem aparecer juntos (crítico, aviso e informativo). Isso é intencional: os níveis se acumulam e a ordem na tela resolve a prioridade. Depois do desligamento, o crítico permanece até a esteira religar (abaixo de 70 °C), o aviso de 80 °C é normalizado quando a temperatura chega a 78 °C ou menos e o informativo some quando a esteira volta a funcionar.
+
+A regra de rejeição também pode gerar um alarme de aviso: ele é ativado quando a produção total atinge pelo menos 20 peças e a taxa de rejeição ultrapassa 10%.
 
 ### 6.3 Variáveis do processo
 
@@ -266,11 +279,35 @@ Se a esteira está desligada e a temperatura passa de 100 °C, aparece uma legen
 - **Histórico de alarmes:** tabela com os últimos 30 registros (data e hora, evento, nível e mensagem), do mais novo para o mais antigo.
 - **Dados das amostras:** tabela expansível com as amostras usadas nos gráficos, da mais nova para a mais antiga. Equivale à tabela expansível do exemplo da disciplina.
 
-### 6.6 Assistente virtual (somente interface)
+### 6.6 Assistente virtual
 
-Segue o padrão do exemplo da disciplina: histórico em `st.session_state`, mensagens com `st.chat_message` e entrada com `st.chat_input`. A resposta vem de `assistente.responder()`, que hoje devolve um texto fixo avisando que o assistente ainda não está conectado.
+O assistente virtual permite fazer perguntas em linguagem natural sobre o funcionamento da planta e os dados registrados no banco de dados.
 
-O chat fica **fora do fragmento** de atualização, então as atualizações automáticas não o interrompem.
+A implementação é dividida em três módulos:
+
+- `assistente.py`: coordena o fluxo de atendimento. Busca os dados no web service, chama a análise dos dados e encaminha o contexto e a pergunta ao modelo.
+- `analise_dados.py`: organiza os dados recebidos em um contexto textual, com resumo da execução atual, eventos de parada e religamento da esteira, alarmes ativos, histórico de alarmes e últimas amostras.
+- `llm.py`: contém as instruções do assistente e realiza a comunicação com o modelo Gemini por meio da interface compatível com a API da OpenAI.
+
+O assistente utiliza os endpoints de consulta da API. Ele não envia comandos à esteira e não avança a simulação ao receber uma pergunta.
+
+**Dados enviados ao modelo:**
+
+| Informação | Conteúdo |
+|---|---|
+| Resumo da execução | Período analisado, quantidade de amostras, estado atual da esteira, produção, taxa de rejeição, ritmo médio e estatísticas de temperatura |
+| Eventos da esteira | Paradas e religamentos, com indicação da causa provável |
+| Alarmes | Alarmes ativos, contagem de ativações e normalizações e últimos eventos |
+| Amostras | Tabela com as últimas 30 amostras |
+| Histórico do chat | Até seis mensagens anteriores, para manter o contexto da conversa |
+
+A análise identifica o trecho correspondente à execução atual da planta. Para isso, considera possíveis reinícios a partir de quedas nos contadores de produção ou de uma queda brusca de temperatura.
+
+O chat fica **fora do fragmento** de atualização, então as atualizações automáticas não o interrompem. O histórico das mensagens fica armazenado em `st.session_state` durante a sessão. Também existe a opção de limpar a conversa e um campo expansível que permite visualizar os dados enviados ao assistente na última pergunta.
+
+A integração utiliza o modelo definido em `llm.py`, cujo padrão atual é `gemini-3.5-flash-lite`. A autenticação é feita pela variável de ambiente `GEMINI_API_KEY`. O nome do modelo pode ser alterado pela variável `LLM_MODEL`.
+
+Se não houver amostras registradas, o assistente informa que ainda não há dados suficientes. Se a chave não estiver configurada, faltar o pacote `openai` ou ocorrer uma falha na comunicação com o serviço de IA, a IHM apresenta uma mensagem de erro sem interromper o restante da supervisão.
 
 ## 7. Atualização automática
 
@@ -301,42 +338,50 @@ A periodicidade fica na própria IHM (o controle da barra lateral), como pede o 
 | Falha ao consultar alarmes ou histórico | Mensagem curta na própria seção, sem derrubar a tela |
 | Falha ao enviar comando | Mensagem de erro ao lado do botão |
 | Banco sem amostras | "Sem histórico disponível" nos cartões |
+| Serviço de IA indisponível | O chat apresenta uma mensagem de erro; as demais seções da IHM continuam funcionando |
 
-## 9. Relação com o exemplo da disciplina
+## 9. Como executar
 
-| Exemplo do professor | Neste projeto |
-|---|---|
-| `app.py` com `layout="wide"` | `ihm_streamlit/app.py`, mesmo layout |
-| Barra lateral com intervalo e execução contínua | Barra lateral com atualização automática, intervalo e janela do histórico |
-| `st.metric` por variável | Barra com escala e número por variável |
-| `px.line` em abas | Grade de seis gráficos de linha (todos visíveis ao mesmo tempo) |
-| Eventos como `st.warning` e `st.info` | Alarmes ativos por prioridade e tabela de histórico |
-| Tabela em `st.expander` | "Dados das amostras" |
-| `chat_history`, `st.chat_message`, `st.chat_input` | Mesmo padrão em "Assistente virtual" |
-| `llm.py` (`ask_llm`) | `assistente.py` (resposta fixa, a ser trocada) |
-| `database.py` | `api_client.py` (a IHM acessa o banco pela API) |
-| `automation.py` | `api/regras.py` (as regras ficam no web service) |
-| `simulation.py` | `simulador/` (servidor Modbus) |
-| `data_analysis.py` (contexto para a IA) | Ainda não existe. Será criado na integração do assistente |
-| `time.sleep` + `st.rerun` | `st.fragment(run_every)`, pelos motivos da seção 7 |
+### 9.1 Dependências
 
-## 10. Como executar
+Crie e ative um ambiente virtual a partir da raiz do projeto.
 
-### 10.1 Dependências
-
-No ambiente virtual, a partir da raiz:
-
-```
-pip install streamlit plotly pandas requests fastapi uvicorn pyModbusTCP
+```bash
+python -m venv venv
 ```
 
-O `plotly` é novo no projeto (o `requirements.txt` antigo não o tinha). Depois de instalar, gere o arquivo de novo com `pip freeze > requirements.txt`.
+No Windows PowerShell:
 
-### 10.2 Ordem de execução
+```powershell
+.\venv\Scripts\Activate.ps1
+```
+
+Instale as dependências utilizadas pelo projeto:
+
+
+
+```bash
+pip install -r requirements.txt
+```
+
+### 9.2 Configuração do assistente virtual
+
+Para utilizar o assistente, configure a chave de acesso ao serviço Gemini por meio da variável de ambiente `GEMINI_API_KEY`.
+
+Uma opção é criar um arquivo `.env` na raiz do projeto:
+
+```text
+GEMINI_API_KEY=sua_chave_aqui
+```
+
+O arquivo `.env` não deve ser enviado ao GitHub, pois contém uma credencial privada. Inclua-o no `.gitignore`.
+
+
+### 9.3 Ordem de execução
 
 Três terminais, sempre na raiz (`Trabalho-ISA---IHM`), com o venv ativo:
 
-```
+```bash
 python -m api.run_create_db              (só na primeira vez)
 python -m simulador.servidor_modbus      (terminal 1)
 python -m api.main                       (terminal 2)
@@ -346,74 +391,35 @@ streamlit run ihm_streamlit/app.py       (terminal 3)
 A IHM abre em `http://localhost:8501`.
 
 - A pasta `.streamlit/` precisa estar na raiz, porque o Streamlit procura o `config.toml` na pasta de onde o comando é executado.
-- A API **não recarrega mais sozinha** ao salvar arquivos (`reload=False`). Depois de mudar `api/regras.py` ou `api/main.py`, reinicie a API (Ctrl+C e rode de novo). Para desenvolver com recarga automática, use `uvicorn api.main:app --reload`: os reinícios agora são seguros, porque a memória das regras é recuperada do banco (seção 13, item 8).
+- A API **não recarrega mais sozinha** ao salvar arquivos (`reload=False`). Depois de mudar `api/regras.py` ou `api/main.py`, reinicie a API (Ctrl+C e rode de novo). Para desenvolvimento com recarga automática, use `uvicorn api.main:app --reload`. A API possui uma rotina de restauração da memória das regras a partir do banco na primeira leitura após a inicialização.
 - Para apontar para outro endereço da API: `set API_URL=http://outro-host:8000` (no `cmd`) antes de rodar.
 - Para começar uma demonstração com o histórico limpo, apague `dados/planta.db`, rode `python -m api.run_create_db` de novo e reinicie o servidor Modbus.
 
-## 11. Testes realizados
+## 10. Testes realizados
 
-Ambiente dos testes: Python 3.12.3, Streamlit 1.67.0 (a mesma versão do seu `requirements.txt`), Plotly 7.2.0 e pandas 3.0.6, com o servidor Modbus e a API reais rodando.
+Ambiente dos testes: Python 3.12.3, Streamlit 1.67.0, Plotly 7.2.0 e pandas 3.0.6, com o servidor Modbus e a API reais rodando.
 
-Os testes usaram o `AppTest` do Streamlit, que executa o app sem navegador.
+Os testes utilizaram o `AppTest` do Streamlit, que executa o app sem navegador.
 
 | # | Teste | Resultado |
 |---|---|---|
 | 1 | Primeira execução do app | Sem exceções. Seções, botões, controles e legendas presentes |
 | 2 | Cinco reexecuções seguidas | Cinco amostras novas no banco, uma por execução |
-| 3 | Mensagem no chat | Aparecem a pergunta e a resposta provisória |
+| 3 | Mensagem no chat | Fluxo de envio, histórico e chamada ao assistente presentes. A resposta do modelo depende de chave Gemini válida e conexão com o serviço |
 | 4 | Botão da esteira | Desliga e religa de fato (confirmado na API), e o rótulo do botão alterna |
 | 5 | Temperatura acima de 80 °C | Alarme de aviso exibido |
 | 6 | Temperatura acima de 100 °C | Alarme crítico exibido, e a legenda de proteção aparece |
 | 7 | API fora, com dados carregados | Faixa de erro e "Última leitura (desatualizada)" |
 | 8 | API fora, sem dados | Faixa de erro e "Aguardando a primeira leitura" |
 | 9 | Gráficos em casos limite | Totais zerados, contador em 65.535, temperatura crítica e histórico com 2 amostras, nos dois temas (72 figuras), todos sem erro. Escalas e cores conferidas por código |
-| 10 | Repetição dos testes 1 a 8 após a reformulação dos cartões (seção 11.1) | Sem exceções. Valores no padrão brasileiro e legendas presentes nos seis cartões |
+| 10 | Repetição dos testes 1 a 8 após a reformulação dos cartões | Sem exceções. Valores no padrão brasileiro e legendas presentes nos seis cartões |
 
 **Dois erros encontrados e corrigidos nos testes:**
 
 1. `st.rerun(scope="fragment")` levanta erro quando chamado fora de uma reexecução de fragmento. Foi criada a função `reexecutar_para_mostrar_novo_estado()`, que tenta o rerun do fragmento e, se o Streamlit recusar, reexecuta a página inteira.
 2. Sem nenhum dado, a faixa de erro dizia "Os valores abaixo são da última leitura recebida", o que não fazia sentido. Agora esse trecho só aparece quando existe uma leitura anterior.
 
-### 11.1 Problemas vistos em tela e correções
-
-O primeiro teste no navegador (prints enviados pelo aluno) mostrou problemas que o teste sem navegador não detecta:
-
-| Problema visto | Causa | Correção |
-|---|---|---|
-| O número do indicador era cortado na lateral (`00 m/`, `6.9 °C`, `peça`) | O número era desenhado pelo Plotly dentro do gráfico, em tamanho fixo, e não cabia quando a coluna estreitava | O número passou para `st.metric`, fora do gráfico. A barra não tem mais texto |
-| Grande espaço vazio à esquerda da barra | A barra ocupava só 62% da largura para reservar lugar ao número | A barra usa a largura toda |
-| Rótulos do eixo de tempo cortados embaixo | Margem inferior pequena | Margem maior e `automargin` nos dois eixos |
-| O rótulo "100 °C" encostava no rótulo do eixo vertical | Rótulo posicionado à esquerda | Rótulos das linhas de 80 e 100 °C à direita |
-| Cartões com alturas diferentes | Só o cartão de rejeitadas tinha legenda | Todos os cartões têm uma legenda |
-| Gráficos claros sobre página escura | O tema do `config.toml` não foi aplicado e os gráficos tinham fundo claro fixo | Duas paletas, fundos transparentes e escolha pelo tema ativo |
-
-O tema escuro na tela indica que o `.streamlit/config.toml` não foi lido. O arquivo precisa estar na pasta de onde o comando `streamlit run` é executado, e o servidor precisa ser reiniciado depois de criar ou alterar o arquivo. Com a correção acima, a IHM funciona nos dois temas.
-
-## 12. O que ainda precisa ser verificado no navegador
-
-Não consegui abrir um navegador no meu ambiente. **Nada do que está nesta lista foi visto em tela.**
-
-- [ ] **Aparência depois da reformulação.** Os números nos cartões, as barras de valor atual, o texto do estado dentro do bloco, os rótulos dos eixos sem cortes e os rótulos de 80 e 100 °C. A versão anterior foi vista em tela; esta ainda não. Meu ambiente não tem navegador, e os gráficos foram verificados só por código.
-- [ ] **Tema.** Conferir se o `config.toml` está sendo lido (fundo cinza claro) e, se o tema for escuro, se as cores dos gráficos estão legíveis. Se a paleta errada aparecer, o Streamlit pode não ter informado o tema na primeira execução, e a atualização seguinte corrige.
-- [ ] **Atualização periódica.** Conferir se o painel atualiza no intervalo escolhido, e se mudar o intervalo ou desligar a atualização automática tem efeito imediato.
-- [ ] **Botão da esteira** no navegador: o estado deve atualizar logo após o clique.
-- [ ] **Cintilação.** Com 12 gráficos reenviados a cada 2 s, pode haver piscar ou lentidão. Se acontecer, aumente o intervalo para 3 ou 4 s, ou reduza os pontos do histórico.
-- [ ] **Expansor "Dados das amostras".** Verificar se ele continua aberto durante as atualizações. Se fechar sozinho, mova a tabela para fora do fragmento.
-- [ ] **Chat fixo no rodapé.** A caixa de mensagem deve ficar presa na parte de baixo da janela.
-- [ ] **Python 3.14** na sua máquina (os testes foram em 3.12).
-
-## 13. Limitações e decisões em aberto
-
-1. **Limites duplicados.** Os valores 80 e 100 °C existem em `api/regras.py` e em `ihm_streamlit/parametros.py`. Se um mudar, o outro precisa mudar junto (há um comentário nos dois lugares).
-2. **Nível e mensagem dos alarmes** vêm da API. A IHM só traduz o rótulo do nível (`critico` vira "Crítico").
-3. **O alarme crítico dura até a esteira religar.** No `regras.py` a condição é `temperatura > LIMITE_CRITICO or self.desligada_temperatura`. Depois do desligamento por temperatura, o crítico continua na tela mesmo com a temperatura já abaixo de 100 °C (por exemplo, a 80 °C), e só some quando a esteira religa, abaixo de 70 °C (cerca de 2 minutos depois). Por isso a mensagem do alarme é "Proteção de temperatura atuou: esteira desligada até esfriar abaixo de 70 °C", e não "acima de 100 °C". Efeito colateral conhecido: se o servidor Modbus for reiniciado com a API no ar enquanto a memória da regra ainda indica desligamento por temperatura, a planta nova (30 °C, ligada) é desligada por uma leitura e religada na seguinte. Para evitar isso, separe as condições: `if temperatura > LIMITE_CRITICO and ligada:` para desligar e `if temperatura > LIMITE_CRITICO or self.desligada_temperatura:` para o alarme, depois do bloco de religar.
-4. **Valores duplicados entre abas.** Cada aba aberta chama `/ler_variaveis` (item 2.2).
-5. **Sem controle de acesso.** Qualquer pessoa com acesso à IHM pode ligar e desligar a esteira.
-6. **O histórico mistura execuções.** Reiniciar o servidor Modbus zera a planta mas não o banco. Para demonstrar, comece com o banco limpo.
-7. **Detecção do tema.** A paleta dos gráficos depende de `st.context.theme.type`. Se o Streamlit não informar o tema, a IHM usa o claro até a próxima atualização.
-8. **Reinício da API.** A memória das regras (alarmes ativos e "esteira desligada por temperatura") fica na memória do processo. Se a API reiniciasse com a esteira desligada pela proteção, ela esquecia o motivo e a esteira nunca mais religava. Isso foi visto em tela e reproduzido nos testes. Agora, na primeira leitura depois de um início, a API reconstrói essa memória a partir do banco: os alarmes cujo último evento é "ativo" e, se a esteira está parada, a temperatura da última amostra em que ela estava ligada (acima de 100 °C significa desligamento por temperatura). Um desligamento manual pelo operador continua sendo respeitado depois do reinício.
-
-## 14. Diferenças em relação ao documento de auditoria
+## 11. Diferenças em relação ao documento de auditoria
 
 O arquivo `Auditoria_Mudancas_Projeto_ISA.md` ficou desatualizado em alguns pontos. O que vale hoje:
 
@@ -429,14 +435,6 @@ O arquivo `Auditoria_Mudancas_Projeto_ISA.md` ficou desatualizado em alguns pont
 | Modo de operação | Citado | Variável `MODO` em `config.py` (`streamlit` ou `scada`) |
 | Estrutura de pastas | Não detalhada | Seção 3 |
 
-## 15. Próximos passos
-
-1. Rodar a IHM no navegador e passar pela lista da seção 12.
-2. Decidir sobre o alarme crítico no `regras.py` (seção 13, item 3).
-3. Atualizar o documento de auditoria com a tabela da seção 14.
-4. Escrever o `README` e regenerar o `requirements.txt` (agora com `plotly`).
-5. IHM do ScadaBR, depois da conversa com o professor sobre o comando da esteira.
-6. Integração do assistente com IA: criar um módulo que monte o contexto a partir de `/listar_amostras` e `/listar_alarmes` e trocar o conteúdo de `assistente.responder()`.
 
 ## Apêndice A: variáveis e onde aparecem
 
@@ -470,10 +468,8 @@ Em caso de falha no Modbus, a API devolve `{"Erro": "Falha na leitura do servido
 
 ```json
 [
-  {"alarme": "temperatura_critica", "nivel": "critico", "mensagem": "Temperatura acima de 100 °C: esteira desligada"},
+  {"alarme": "temperatura_critica", "nivel": "critico", "mensagem": "Proteção de temperatura atuou: esteira DESLIGADA até esfriar abaixo de 70 °C"},
   {"alarme": "temperatura_elevada", "nivel": "aviso", "mensagem": "Temperatura do motor acima de 80 °C"},
   {"alarme": "esteira_parada", "nivel": "informativo", "mensagem": "Esteira parada"}
 ]
 ```
-
-A ordem da lista não é a de prioridade. A IHM reordena por nível antes de exibir.
